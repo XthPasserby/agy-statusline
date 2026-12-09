@@ -6,7 +6,7 @@ A sleek, real-time two-line HUD statusline for **Google Antigravity CLI (`agy`)*
 
 ```text
 🤖 4 Argon (High) [gemini-4-argon-trial] │ 📁 my-project │ 🌿 main │ ⚡ reviewing · [plan] │ ⏱️ 42s / 18m 30s
-🧠 Context ██░░░░░░░░ 256.8k/1.05M (24.5%) │ ⏳ 5h: 95% (4h 56m) │ 📅 Wk: 99% (167h 56m)
+🧠 Context ██░░░░░░░░ 256.8k/1.05M (24.5%) │ ⏳ 5h: 95% (4h 56m · 15:39) │ 📅 Wk: 99% (6d 23h · 12-16 10:39)
 ```
 
 ---
@@ -22,8 +22,8 @@ A sleek, real-time two-line HUD statusline for **Google Antigravity CLI (`agy`)*
   - 🟢 Green (< 60%)
   - 🟡 Yellow (60% - 85%)
   - 🔴 Red (≥ 85%)
-- ⏳ **5-Hour Quota Tracker** — Real-time rolling quota percentage and countdown to quota reset (e.g., `95% (4h 56m)`), matched to the active model's quota group (`gemini-*` vs `3p-*`) and automatically synced across concurrent terminals on the same account via a local SQLite WAL cache.
-- 📅 **Weekly Quota Tracker** — Weekly quota percentage and reset countdown (e.g., `99% (167h 56m)`).
+- ⏳ **5-Hour Quota Tracker** — Real-time rolling quota percentage, countdown, and local reset timestamp (e.g., `95% (4h 56m · 15:39)`), matched to the active model's quota group (`gemini-*` vs `3p-*`) and automatically synced across concurrent terminals on the same account via a local SQLite WAL cache.
+- 📅 **Weekly Quota Tracker** — Weekly quota percentage, day/hour countdown, and local reset date/time (e.g., `99% (6d 23h · 12-16 10:39)`).
 - 🪶 **Zero Dependencies** — Built entirely with standard library Python (`sys`, `json`, `os`, `sqlite3`, `time`). Works out-of-the-box on Windows, macOS, and Linux.
 
 ---
@@ -85,7 +85,7 @@ python -S statusline.py --preview
 Output:
 ```text
 🤖 4 Argon (High) [gemini-4-argon-trial] │ 📁 agy-statusline │ 🌿 main │ ⚡ reviewing · [plan] │ ⏱️ 42s / 18m 30s
-🧠 Context ██░░░░░░░░ 256.8k/1.05M (24.5%) │ ⏳ 5h: 95% (4h 56m) │ 📅 Wk: 99% (167h 56m)
+🧠 Context ██░░░░░░░░ 256.8k/1.05M (24.5%) │ ⏳ 5h: 95% (4h 56m · 15:39) │ 📅 Wk: 99% (6d 23h · 12-16 10:39)
 ```
 
 Run the regression checks for WAL reads, connection cleanup, duration tracking, and installed command execution:

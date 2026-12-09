@@ -50,18 +50,71 @@ def format_tokens(n):
 
 
 def format_time_remaining(seconds):
-    """Format seconds into concise hours and minutes (e.g. 4h 56m, 23m)."""
+    """Format seconds into compact remaining duration (e.g. 3d 21h, 4h 56m, 23m, <1m)."""
+    if seconds is None or isinstance(seconds, bool):
+        return ""
     try:
-        seconds = float(seconds)
-        if seconds <= 0:
-            return ""
-        hours = int(seconds // 3600)
-        minutes = int((seconds % 3600) // 60)
+        val = float(seconds)
+    except Exception:
+        return ""
+    if not math.isfinite(val) or val <= 0:
+        return ""
+    if val < 60:
+        return "<1m"
+    if val < 86400:
+        hours = int(val // 3600)
+        minutes = int((val % 3600) // 60)
         if hours > 0:
             return f"{hours}h {minutes}m"
         return f"{minutes}m"
-    except Exception:
+    days = int(val // 86400)
+    hours = int((val % 86400) // 3600)
+    return f"{days}d {hours}h"
+
+
+def format_quota_reset(info, now_ts=None, _tz=None):
+    """
+    Format a quota bucket's reset countdown and local wall-clock reset time.
+    Examples:
+      Same-day reset : '1h 12m · 11:55'
+      Cross-day reset: '3d 21h · 12-13 08:01'
+    """
+    if not isinstance(info, dict):
         return ""
+    cur_ts = time.time() if now_ts is None else float(now_ts)
+    if not math.isfinite(cur_ts):
+        return ""
+
+    raw_reset = info.get("reset_time")
+    reset_epoch = _parse_iso_timestamp(raw_reset) if isinstance(raw_reset, str) else None
+
+    if "reset_in_seconds" in info and info.get("reset_in_seconds") is not None:
+        res_sec = _coerce_finite_float(info.get("reset_in_seconds"))
+        if res_sec is None or res_sec <= 0:
+            return ""
+    elif reset_epoch is not None:
+        res_sec = reset_epoch - cur_ts
+        if not math.isfinite(res_sec) or res_sec <= 0:
+            return ""
+    else:
+        return ""
+
+    countdown = format_time_remaining(res_sec)
+    if not countdown:
+        return ""
+
+    target_epoch = reset_epoch if (reset_epoch is not None and reset_epoch > cur_ts) else (cur_ts + res_sec)
+    try:
+        now_dt = datetime.fromtimestamp(cur_ts, tz=timezone.utc).astimezone(_tz)
+        reset_dt = datetime.fromtimestamp(target_epoch, tz=timezone.utc).astimezone(_tz)
+        clock_str = (
+            reset_dt.strftime("%H:%M")
+            if reset_dt.date() == now_dt.date()
+            else reset_dt.strftime("%m-%d %H:%M")
+        )
+        return f"{countdown} · {clock_str}"
+    except (OverflowError, OSError, ValueError):
+        return countdown
 
 
 def format_duration(seconds):
@@ -1936,8 +1989,9 @@ def resolve_context_window(cw):
     return used_tokens, max_tokens, used_pct
 
 
-def render_statusline(data, _now=None):
+def render_statusline(data, _now=None, _tz=None):
     """Render the 2-line HUD status string from Antigravity state data."""
+    now_ts = time.time() if _now is None else float(_now)
     # === 1. Line 1: Model, Directory, Git Branch, Agent State and Mode, Working Duration ===
     line1_items = []
 
@@ -2019,7 +2073,7 @@ def render_statusline(data, _now=None):
 
     # (5) Working Duration: Current Turn / Total Session
     turn_sec, session_sec, is_turn_active = get_work_durations(
-        data, is_state_active=is_state_active, _db_info=db_info, _now=_now
+        data, is_state_active=is_state_active, _db_info=db_info, _now=now_ts
     )
     if turn_sec is not None and session_sec is not None:
         turn_color = YELLOW if is_turn_active else CYAN
@@ -2066,8 +2120,7 @@ def render_statusline(data, _now=None):
                     pct = float(rem_frac) * 100
                     if not math.isfinite(pct):
                         continue
-                    res_sec = info.get("reset_in_seconds", 0)
-                    res_text = format_time_remaining(res_sec) if res_sec else ""
+                    res_text = format_quota_reset(info, now_ts=now_ts, _tz=_tz)
                     res_str = f" {GRAY}({res_text}){RESET}" if res_text else ""
                     color = GREEN if pct > 30 else (YELLOW if pct > 10 else RED)
                     line2_items.append(f"{icon} {label}: {color}{pct:.0f}%{RESET}{res_str}")

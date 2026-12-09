@@ -1,5 +1,6 @@
 """Regression checks for read-only metadata access and installed launch commands."""
 import contextlib
+from datetime import datetime, timedelta, timezone
 import io
 import json
 import os
@@ -472,6 +473,8 @@ class QuotaSelectionTests(unittest.TestCase):
     }
 
     def test_matches_third_party_models_to_3p_buckets(self):
+        tz = timezone(timedelta(hours=8))
+        now = datetime(2026, 12, 9, 10, 0, 0, tzinfo=tz).timestamp()
         for model in (
             {"id": "Claude Opus 5.5 (High)", "display_name": "Claude Opus 5.5 (High)"},
             {"id": "Claude Sonnet 5.5 (Low)", "display_name": "Claude Sonnet 5.5 (Low)"},
@@ -480,14 +483,18 @@ class QuotaSelectionTests(unittest.TestCase):
         ):
             with self.subTest(model=model):
                 _, line2 = statusline.render_statusline(
-                    {"model": model, "quota": self.MULTI_GROUP_QUOTA}
+                    {"model": model, "quota": self.MULTI_GROUP_QUOTA},
+                    _now=now,
+                    _tz=tz,
                 ).splitlines()
                 self.assertIn(f"⏳ 5h: {statusline.GREEN}100%{statusline.RESET}", line2)
-                self.assertIn("(5h 0m)", line2)
+                self.assertIn("(5h 0m · 15:00)", line2)
                 self.assertIn(f"📅 Wk: {statusline.GREEN}84%{statusline.RESET}", line2)
-                self.assertIn("(168h 0m)", line2)
+                self.assertIn("(7d 0h · 12-16 10:00)", line2)
 
     def test_matches_gemini_and_orchestrator_models_to_gemini_buckets(self):
+        tz = timezone(timedelta(hours=8))
+        now = datetime(2026, 12, 9, 10, 0, 0, tzinfo=tz).timestamp()
         for model in (
             {"id": "Gemini 4 Neon (XHigh)", "display_name": "Gemini 4 Neon (XHigh)"},
             {"id": "Gemini 3.8 Flash (High)", "display_name": "Gemini 3.8 Flash (High)"},
@@ -495,12 +502,14 @@ class QuotaSelectionTests(unittest.TestCase):
         ):
             with self.subTest(model=model):
                 _, line2 = statusline.render_statusline(
-                    {"model": model, "quota": self.MULTI_GROUP_QUOTA}
+                    {"model": model, "quota": self.MULTI_GROUP_QUOTA},
+                    _now=now,
+                    _tz=tz,
                 ).splitlines()
                 self.assertIn(f"⏳ 5h: {statusline.GREEN}90%{statusline.RESET}", line2)
-                self.assertIn("(2h 47m)", line2)
+                self.assertIn("(2h 47m · 12:47)", line2)
                 self.assertIn(f"📅 Wk: {statusline.GREEN}97%{statusline.RESET}", line2)
-                self.assertIn("(113h 13m)", line2)
+                self.assertIn("(4d 17h · 12-14 03:13)", line2)
 
     def test_prefers_specific_subgroups_when_available(self):
         split_quota = {
@@ -590,6 +599,100 @@ class QuotaSelectionTests(unittest.TestCase):
         self.assertIn(f"⏳ 5h: {statusline.RED}0%{statusline.RESET}", line2)
         self.assertNotIn("()", line2)
         self.assertIn(f"📅 Wk: {statusline.YELLOW}15%{statusline.RESET}", line2)
+
+
+class QuotaResetFormattingTests(unittest.TestCase):
+    def test_format_time_remaining_tiers_and_invalid_inputs(self):
+        self.assertEqual(statusline.format_time_remaining(1), "<1m")
+        self.assertEqual(statusline.format_time_remaining(59.9), "<1m")
+        self.assertEqual(statusline.format_time_remaining(60), "1m")
+        self.assertEqual(statusline.format_time_remaining(1380), "23m")
+        self.assertEqual(statusline.format_time_remaining(4320), "1h 12m")
+        self.assertEqual(statusline.format_time_remaining(86399), "23h 59m")
+        self.assertEqual(statusline.format_time_remaining(86400), "1d 0h")
+        self.assertEqual(statusline.format_time_remaining(93 * 3600 + 18 * 60), "3d 21h")
+        self.assertEqual(statusline.format_time_remaining(604800), "7d 0h")
+
+        for invalid in (None, True, False, 0, -5, float("nan"), float("inf"), "bad"):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(statusline.format_time_remaining(invalid), "")
+
+    def test_format_quota_reset_same_day_cross_day_and_iso_reset_time(self):
+        tz = timezone(timedelta(hours=8))
+        now = datetime(2026, 12, 9, 10, 43, 19, tzinfo=tz).timestamp()
+
+        # Same-day 5h reset via reset_time (UTC -> UTC+8)
+        self.assertEqual(
+            statusline.format_quota_reset(
+                {
+                    "remaining_fraction": 0.96,
+                    "reset_time": "2026-12-09T03:55:00Z",
+                    "reset_in_seconds": 4301,
+                },
+                now_ts=now,
+                _tz=tz,
+            ),
+            "1h 11m · 11:55",
+        )
+
+        # Weekly reset spanning days -> '3d 21h · 12-13 08:01'
+        self.assertEqual(
+            statusline.format_quota_reset(
+                {
+                    "remaining_fraction": 0.69,
+                    "reset_time": "2026-12-13T00:01:00Z",
+                    "reset_in_seconds": 93 * 3600 + 18 * 60,
+                },
+                now_ts=now,
+                _tz=tz,
+            ),
+            "3d 21h · 12-13 08:01",
+        )
+
+        # Overnight 5h reset crossing midnight includes MM-DD
+        night_now = datetime(2026, 12, 9, 22, 30, 0, tzinfo=tz).timestamp()
+        self.assertEqual(
+            statusline.format_quota_reset(
+                {"remaining_fraction": 0.80, "reset_in_seconds": 3 * 3600 + 45 * 60},
+                now_ts=night_now,
+                _tz=tz,
+            ),
+            "3h 45m · 12-10 02:15",
+        )
+
+        # reset_time-only payload (without reset_in_seconds)
+        self.assertEqual(
+            statusline.format_quota_reset(
+                {"remaining_fraction": 0.50, "reset_time": "2026-12-09T03:55:00Z"},
+                now_ts=now,
+                _tz=tz,
+            ),
+            "1h 11m · 11:55",
+        )
+
+    def test_format_quota_reset_handles_expired_missing_and_overflow(self):
+        tz = timezone(timedelta(hours=8))
+        now = datetime(2026, 12, 9, 10, 0, 0, tzinfo=tz).timestamp()
+
+        for empty_info in (
+            None,
+            {},
+            {"reset_in_seconds": 0},
+            {"reset_in_seconds": -10},
+            {"reset_in_seconds": 0, "reset_time": "2026-12-09T05:00:00Z"},
+            {"reset_time": "2026-12-09T01:00:00Z"},
+            {"reset_in_seconds": float("nan")},
+        ):
+            with self.subTest(empty_info=empty_info):
+                self.assertEqual(
+                    statusline.format_quota_reset(empty_info, now_ts=now, _tz=tz), ""
+                )
+
+        # Extreme duration that overflows datetime still keeps countdown safely
+        overflow = statusline.format_quota_reset(
+            {"reset_in_seconds": 10**15}, now_ts=now, _tz=tz
+        )
+        self.assertTrue(overflow.endswith("d 0h") or overflow.endswith("h"))
 
 
 class SharedQuotaSyncTests(unittest.TestCase):
